@@ -1,0 +1,39 @@
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Env
+.env
+**/.env
+!**/.env.example
+
+# SQLite
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+*.sqlite
+server/data/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Expo
+.expo/
+dist/
+web-build/
+*.tsbuildinfo
+
+# Native
+*.orig.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+
+# Mac / editor
+.DS_Store
+.idea/
+.vscode/
