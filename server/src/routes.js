@@ -59,20 +59,35 @@ export function buildRouter() {
   r.get('/locations/:id/events', requireAuth, (req, res) => {
     res.json({ events: domain.getEvents(req.params.id, req.user.id) });
   });
-  r.post('/events/:eventId/rsvp', requireAuth, (req, res) => {
-    res.json(domain.rsvpEvent(req.user.id, Number(req.params.eventId)));
+  r.post('/events/:eventId/book', requireAuth, (req, res) => {
+    const { arrival_time, party_size, notes } = req.body || {};
+    res.json(domain.bookTableService(req.user.id, Number(req.params.eventId), {
+      arrivalTime: arrival_time, partySize: party_size, notes,
+    }));
+  });
+  r.post('/events/:eventId/book/cancel', requireAuth, (req, res) => {
+    res.json(domain.cancelTableBooking(req.user.id, Number(req.params.eventId)));
   });
 
   // ─── VIP ───
   r.get('/locations/:id/vip', (req, res) => {
-    const vip = domain.getVipPackages(req.params.id);
+    const vip = domain.getVipInfo(req.params.id);
     if (!vip) return res.status(404).json({ error: 'Unknown location' });
     res.json(vip);
   });
   r.post('/vip/request', requireAuth, (req, res) => {
-    const { location_id, package_id, date, party_size, occasion } = req.body || {};
-    res.json(domain.requestVip({ userId: req.user.id, locationId: location_id, packageId: package_id, date, partySize: party_size, occasion }));
+    const {
+      location_id, first_name, last_name, email, phone, dob,
+      arrival_time, date, party_size, occasion,
+    } = req.body || {};
+    res.json(domain.requestVip({
+      userId: req.user.id, locationId: location_id,
+      firstName: first_name, lastName: last_name, email, phone, dob,
+      arrivalTime: arrival_time, date, partySize: party_size, occasion,
+    }));
   });
+  // The guest's VIP table requests as QR passes (status: pending).
+  r.get('/vip/requests', requireAuth, (req, res) => res.json({ requests: domain.listVipRequests(req.user.id) }));
 
   // ─── Reservations ───
   r.get('/locations/:id/reservations/availability', (req, res) => {
@@ -84,6 +99,8 @@ export function buildRouter() {
     res.json(domain.createReservation({ userId: req.user.id, locationId: location_id, date, time, partySize: party_size, name, notes }));
   });
   r.get('/reservations', requireAuth, (req, res) => res.json({ reservations: domain.listReservations(req.user.id) }));
+  // Table-service bookings as QR passes (one list across all events).
+  r.get('/bookings', requireAuth, (req, res) => res.json({ bookings: domain.listTableBookings(req.user.id) }));
   r.post('/reservations/:id/cancel', requireAuth, (req, res) => {
     res.json(domain.cancelReservation({ userId: req.user.id, id: Number(req.params.id) }));
   });
@@ -91,8 +108,8 @@ export function buildRouter() {
   // ─── Orders (with the status engine) ───
   r.post('/orders', requireAuth, (req, res) => {
     try {
-      const { location_id, items } = req.body || {};
-      const order = placeOrder({ userId: req.user.id, locationId: location_id, items });
+      const { location_id, items, payment_method } = req.body || {};
+      const order = placeOrder({ userId: req.user.id, locationId: location_id, items, paymentMethod: payment_method });
       res.json({ order });
     } catch (err) {
       res.status(400).json({ error: err.message });
@@ -135,6 +152,8 @@ export function buildRouter() {
     const { location_id, event_type, date, headcount, budget, contact } = req.body || {};
     res.json(domain.submitPrivateInquiry({ userId: req.user.id, locationId: location_id, eventType: event_type, date, headcount, budget, contact }));
   });
+  // The guest's private-event inquiries as QR passes (status: pending).
+  r.get('/private-events', requireAuth, (req, res) => res.json({ inquiries: domain.listPrivateInquiries(req.user.id) }));
 
   // ─── AI chat ───
   r.post('/chat', requireAuth, async (req, res) => {

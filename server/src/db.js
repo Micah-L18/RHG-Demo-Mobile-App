@@ -43,10 +43,10 @@ export function initSchema() {
     CREATE TABLE IF NOT EXISTS menu_items (
       id          INTEGER PRIMARY KEY AUTOINCREMENT,
       location_id TEXT NOT NULL REFERENCES locations(id),
-      category    TEXT NOT NULL,   -- cocktails | food | brunch
+      category    TEXT NOT NULL,   -- cocktails | beer | wine | whiskey | food | brunch
       slug        TEXT NOT NULL,
       name        TEXT NOT NULL,
-      emoji       TEXT,
+      icon        TEXT,            -- icon name resolved by the app's icon set
       descr       TEXT,
       price       REAL NOT NULL,
       hh_price    REAL             -- happy-hour price, null if not discounted
@@ -60,17 +60,8 @@ export function initSchema() {
       day         TEXT,
       time        TEXT,
       descr       TEXT,
-      free        INTEGER DEFAULT 0
-    );
-
-    CREATE TABLE IF NOT EXISTS vip_packages (
-      id          INTEGER PRIMARY KEY AUTOINCREMENT,
-      location_id TEXT NOT NULL REFERENCES locations(id),
-      slug        TEXT NOT NULL,
-      name        TEXT NOT NULL,
-      minimum     INTEGER NOT NULL,
-      capacity    INTEGER NOT NULL,
-      perks_json  TEXT NOT NULL
+      free        INTEGER DEFAULT 0,
+      image       TEXT             -- flyer/poster image URL, null = use gradient
     );
 
     CREATE TABLE IF NOT EXISTS offers (
@@ -93,12 +84,13 @@ export function initSchema() {
       public_id    TEXT NOT NULL UNIQUE,   -- the short #1234 shown to the guest
       user_id      INTEGER NOT NULL REFERENCES users(id),
       location_id  TEXT NOT NULL REFERENCES locations(id),
-      status       TEXT NOT NULL DEFAULT 'placed',
-      total        REAL NOT NULL,
-      happy_hour   INTEGER DEFAULT 0,
-      qr_token     TEXT NOT NULL,
-      created_at   TEXT NOT NULL,
-      picked_up_at TEXT
+      status         TEXT NOT NULL DEFAULT 'placed',
+      total          REAL NOT NULL,
+      happy_hour     INTEGER DEFAULT 0,
+      payment_method TEXT,                  -- apple_pay | card | ...
+      qr_token       TEXT NOT NULL,
+      created_at     TEXT NOT NULL,
+      picked_up_at   TEXT
     );
 
     CREATE TABLE IF NOT EXISTS order_items (
@@ -124,22 +116,32 @@ export function initSchema() {
     );
 
     CREATE TABLE IF NOT EXISTS vip_requests (
-      id          INTEGER PRIMARY KEY AUTOINCREMENT,
-      user_id     INTEGER NOT NULL REFERENCES users(id),
-      location_id TEXT NOT NULL REFERENCES locations(id),
-      package_id  TEXT NOT NULL,
-      date        TEXT,
-      party_size  INTEGER,
-      occasion    TEXT,
-      status      TEXT NOT NULL DEFAULT 'requested',
-      created_at  TEXT NOT NULL
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id      INTEGER NOT NULL REFERENCES users(id),
+      location_id  TEXT NOT NULL REFERENCES locations(id),
+      package_id   TEXT NOT NULL,
+      first_name   TEXT,
+      last_name    TEXT,
+      email        TEXT,
+      phone        TEXT,
+      dob          TEXT,                 -- date of birth (age check)
+      arrival_time TEXT,                 -- planned arrival, e.g. "9:30 PM"
+      date         TEXT,
+      party_size   INTEGER,              -- requested total guests
+      occasion     TEXT,
+      status       TEXT NOT NULL DEFAULT 'requested',
+      created_at   TEXT NOT NULL
     );
 
-    CREATE TABLE IF NOT EXISTS rsvps (
-      id         INTEGER PRIMARY KEY AUTOINCREMENT,
-      user_id    INTEGER NOT NULL REFERENCES users(id),
-      event_id   INTEGER NOT NULL REFERENCES events(id),
-      created_at TEXT NOT NULL,
+    CREATE TABLE IF NOT EXISTS event_bookings (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id      INTEGER NOT NULL REFERENCES users(id),
+      event_id     INTEGER NOT NULL REFERENCES events(id),
+      arrival_time TEXT NOT NULL,        -- planned arrival, e.g. "9:30 PM"
+      party_size   INTEGER NOT NULL,     -- total guests
+      notes        TEXT,                 -- optional reservation details
+      status       TEXT NOT NULL DEFAULT 'requested',
+      created_at   TEXT NOT NULL,
       UNIQUE(user_id, event_id)
     );
 
@@ -172,4 +174,25 @@ export function initSchema() {
       created_at  TEXT NOT NULL
     );
   `);
+
+  // Lightweight idempotent migrations for columns added after first release.
+  // (CREATE TABLE IF NOT EXISTS above won't add columns to a pre-existing DB.)
+  ensureColumn('orders', 'payment_method', 'TEXT');
+  ensureColumn('events', 'image', 'TEXT');
+  // VIP booking form now captures guest contact + arrival details.
+  for (const col of ['first_name', 'last_name', 'email', 'phone', 'dob', 'arrival_time']) {
+    ensureColumn('vip_requests', col, 'TEXT');
+  }
+
+  // VIP moved from tiered packages to a single offering — drop the obsolete table
+  // so its leftover rows don't block the reseed wipe via their locations FK.
+  db.exec('DROP TABLE IF EXISTS vip_packages');
+}
+
+// Add a column to an existing table only if it isn't there yet.
+function ensureColumn(table, column, decl) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all();
+  if (!cols.some((c) => c.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${decl}`);
+  }
 }

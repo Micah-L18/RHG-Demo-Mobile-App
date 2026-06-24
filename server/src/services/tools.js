@@ -3,7 +3,7 @@
 // never act across accounts and is always location-aware.
 
 import * as domain from './domain.js';
-import { placeOrder, getOrder } from './orders.js';
+import { quoteOrder, getOrder } from './orders.js';
 
 const LOCATION_IDS = ['scottsdale', 'gilbert', 'nashville', 'denver'];
 
@@ -49,7 +49,7 @@ export const TOOLS = [
         type: 'object',
         properties: {
           location: { type: 'string', description: 'Location: scottsdale, gilbert, nashville, or denver. Defaults to the guest\'s home location.' },
-          category: { type: 'string', enum: ['cocktails', 'food', 'brunch'], description: 'Optional category filter.' },
+          category: { type: 'string', enum: ['cocktails', 'beer', 'wine', 'whiskey', 'food', 'brunch'], description: 'Optional category filter.' },
         },
       },
     },
@@ -69,7 +69,7 @@ export const TOOLS = [
   {
     definition: {
       name: 'order_drinks',
-      description: "Place a drink/food order to the guest's tab at a location. Happy-hour pricing is applied automatically. Returns the order id and a pickup QR token. Confirm the items and price with the guest before calling this.",
+      description: "Stage a drink/food order for the guest to confirm. This does NOT place the order — it returns a priced quote (happy-hour pricing applied automatically) and pops up a confirmation card in the app. The order is only sent to the bar after the guest taps Confirm there, which is when the pickup QR is generated. Tell the guest to review and confirm in the app; do not say the order is placed or that the QR is ready.",
       input_schema: {
         type: 'object',
         properties: {
@@ -97,7 +97,7 @@ export const TOOLS = [
         if (!slug) throw new Error(`"${line.item}" isn't on the menu here.`);
         return { slug, qty: line.quantity || 1 };
       });
-      return placeOrder({ userId: ctx.user.id, locationId, items });
+      return quoteOrder({ locationId, items });
     },
   },
   {
@@ -135,7 +135,7 @@ export const TOOLS = [
   {
     definition: {
       name: 'create_reservation',
-      description: "Book a dining table for the guest. Confirm the details first. Don't use this for Nashville (no dining reservations there).",
+      description: "STAGE a dining-table reservation for the guest to confirm — this does NOT book it. It pops a confirmation card in the app; the table is only booked after the guest taps Confirm. First gather the date, time, and party size (ask the guest for anything missing). Don't use this for Nashville (no dining reservations there).",
       input_schema: {
         type: 'object',
         properties: {
@@ -149,11 +149,30 @@ export const TOOLS = [
         required: ['date', 'time', 'party_size'],
       },
     },
-    run: (input, ctx) => domain.createReservation({
-      userId: ctx.user.id, locationId: loc(input.location, ctx),
-      date: input.date, time: input.time, partySize: input.party_size,
-      name: input.name || ctx.user.name, notes: input.notes,
-    }),
+    run: (input, ctx) => {
+      const locationId = loc(input.location, ctx);
+      const l = domain.getLocation(locationId);
+      if (!l) throw new Error('Unknown location');
+      if (!l.has_dining) throw new Error(`${l.city} is VIP table service only and doesn't take dining reservations.`);
+      return {
+        pending: true,
+        booking_kind: 'dining',
+        title: 'Dining Reservation',
+        location_id: locationId,
+        city: l.city,
+        summary_rows: [
+          ['Location', `${l.city} dining room`],
+          ['Date', input.date],
+          ['Time', input.time],
+          ['Party', `${input.party_size} guest${input.party_size === 1 ? '' : 's'}`],
+          ...(input.notes ? [['Notes', input.notes]] : []),
+        ],
+        commit: {
+          location_id: locationId, date: input.date, time: input.time,
+          party_size: input.party_size, name: input.name || ctx.user.name, notes: input.notes || '',
+        },
+      };
+    },
   },
   {
     definition: {
@@ -165,32 +184,50 @@ export const TOOLS = [
   },
   {
     definition: {
-      name: 'get_vip_packages',
-      description: 'List VIP bottle-service table packages (tiers, table minimums, included bottles, capacity) for a location.',
+      name: 'get_vip_info',
+      description: 'Get VIP bottle-service details for a location: what is included, the table minimum (from $600 for groups of 4+), occasions it suits, and how to book.',
       input_schema: { type: 'object', properties: { location: { type: 'string' } } },
     },
-    run: (input, ctx) => domain.getVipPackages(loc(input.location, ctx)),
+    run: (input, ctx) => domain.getVipInfo(loc(input.location, ctx)),
   },
   {
     definition: {
       name: 'request_vip_table',
-      description: 'Submit a VIP table / bottle-service request (treated as an inquiry a host confirms). Capture the occasion when the guest mentions one (e.g. bachelorette, birthday).',
+      description: 'STAGE a VIP bottle-service table request for the guest to confirm — this does NOT submit it. It pops a confirmation card; the request is only sent (a host then confirms & takes a deposit) after the guest taps Confirm. Tables start at a $600 minimum for groups of 4+. Gather the date, party size, and occasion first (ask if missing).',
       input_schema: {
         type: 'object',
         properties: {
           location: { type: 'string' },
-          package_id: { type: 'string', description: 'Package id: v1 (Wrangler), v2 (Bentley Booth), v3 (Headliner).' },
           date: { type: 'string' },
           party_size: { type: 'integer' },
           occasion: { type: 'string' },
         },
-        required: ['package_id'],
+        required: ['party_size'],
       },
     },
-    run: (input, ctx) => domain.requestVip({
-      userId: ctx.user.id, locationId: loc(input.location, ctx),
-      packageId: input.package_id, date: input.date, partySize: input.party_size, occasion: input.occasion,
-    }),
+    run: (input, ctx) => {
+      const locationId = loc(input.location, ctx);
+      const l = domain.getLocation(locationId);
+      if (!l) throw new Error('Unknown location');
+      return {
+        pending: true,
+        booking_kind: 'vip',
+        title: 'VIP Bottle Service',
+        location_id: locationId,
+        city: l.city,
+        summary_rows: [
+          ['Location', l.city],
+          ...(input.date ? [['Date', input.date]] : []),
+          ['Party', `${input.party_size || '—'} guests`],
+          ...(input.occasion ? [['Occasion', input.occasion]] : []),
+          ['Table minimum', '$600+'],
+        ],
+        commit: {
+          location_id: locationId, date: input.date || '',
+          party_size: input.party_size, occasion: input.occasion || '',
+        },
+      };
+    },
   },
   {
     definition: {
@@ -202,16 +239,47 @@ export const TOOLS = [
   },
   {
     definition: {
-      name: 'rsvp_event',
-      description: "RSVP the guest to an event by its event_id (from get_events). Toggles RSVP on/off.",
-      input_schema: { type: 'object', properties: { event_id: { type: 'integer' } }, required: ['event_id'] },
+      name: 'book_table_service',
+      description: "STAGE table service for an event (event_id from get_events) for the guest to confirm — this does NOT book it. It pops a confirmation card; it's only booked after the guest taps Confirm. Gather the planned arrival time and total guest count first (ask if missing); reservation details (occasion, seating, song requests) are optional.",
+      input_schema: {
+        type: 'object',
+        properties: {
+          event_id: { type: 'integer' },
+          arrival_time: { type: 'string', description: "Planned arrival, e.g. '9:30 PM'. Defaults to the event's start time." },
+          party_size: { type: 'integer', description: 'Total guests in the party.' },
+          notes: { type: 'string', description: 'Optional reservation details — occasion, seating preference, song requests.' },
+        },
+        required: ['event_id', 'arrival_time', 'party_size'],
+      },
     },
-    run: (input, ctx) => domain.rsvpEvent(ctx.user.id, input.event_id),
+    run: (input, ctx) => {
+      const ev = domain.getEventById(input.event_id);
+      if (!ev) throw new Error("I couldn't find that event.");
+      return {
+        pending: true,
+        booking_kind: 'table',
+        title: ev.title,
+        location_id: ev.location_id,
+        city: ev.city,
+        image: ev.image,
+        summary_rows: [
+          ['Event', ev.title],
+          ['Day', ev.day],
+          ['Arrival', input.arrival_time],
+          ['Party', `${input.party_size} guest${input.party_size === 1 ? '' : 's'}`],
+          ...(input.notes ? [['Notes', input.notes]] : []),
+        ],
+        commit: {
+          event_id: input.event_id, arrival_time: input.arrival_time,
+          party_size: input.party_size, notes: input.notes || '',
+        },
+      };
+    },
   },
   {
     definition: {
       name: 'submit_private_event_inquiry',
-      description: 'Submit a private-event lead (birthday, corporate buyout, bachelor/bachelorette). Collect what you can conversationally; event_type is required.',
+      description: 'STAGE a private-event inquiry (birthday, corporate buyout, bachelor/bachelorette) for the guest to confirm — this does NOT submit it. It pops a confirmation card; the events team is only notified after the guest taps Confirm. event_type is required; gather date, headcount, and budget conversationally (ask if missing).',
       input_schema: {
         type: 'object',
         properties: {
@@ -225,11 +293,30 @@ export const TOOLS = [
         required: ['event_type'],
       },
     },
-    run: (input, ctx) => domain.submitPrivateInquiry({
-      userId: ctx.user.id, locationId: loc(input.location, ctx),
-      eventType: input.event_type, date: input.date, headcount: input.headcount,
-      budget: input.budget, contact: input.contact || ctx.user.phone || ctx.user.email,
-    }),
+    run: (input, ctx) => {
+      const locationId = loc(input.location, ctx);
+      const l = domain.getLocation(locationId);
+      if (!l) throw new Error('Unknown location');
+      return {
+        pending: true,
+        booking_kind: 'private',
+        title: `${input.event_type} · Private Event`,
+        location_id: locationId,
+        city: l.city,
+        summary_rows: [
+          ['Type', input.event_type],
+          ['Location', l.city],
+          ...(input.date ? [['Date', input.date]] : []),
+          ...(input.headcount ? [['Headcount', `${input.headcount}`]] : []),
+          ...(input.budget ? [['Budget', input.budget]] : []),
+        ],
+        commit: {
+          location_id: locationId, event_type: input.event_type, date: input.date || '',
+          headcount: input.headcount, budget: input.budget || '',
+          contact: input.contact || ctx.user.phone || ctx.user.email,
+        },
+      };
+    },
   },
   {
     definition: {

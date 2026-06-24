@@ -1,16 +1,16 @@
 import React from 'react';
 import { View, Text, Pressable, StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { LinearGradient } from 'expo-linear-gradient';
 import { useApp } from '../context/AppContext.js';
+import { Icon } from './icons.js';
 import { FONTS } from '../theme.js';
 
 const TABS = [
-  { key: 'home', label: 'Home', icon: '🏠' },
-  { key: 'menu', label: 'Menu', icon: '🍸' },
-  { key: 'chat', label: 'AI', icon: '🤠', center: true },
-  { key: 'events', label: 'Events', icon: '🎸' },
-  { key: 'rewards', label: 'Rewards', icon: '🥾' },
+  { key: 'home', label: 'Home', icon: 'home' },
+  { key: 'menu', label: 'Menu', icon: 'cocktail' },
+  { key: 'chat', label: 'AI', icon: 'aichat', center: true },
+  { key: 'events', label: 'Events', icon: 'music' },
+  { key: 'wallet', label: 'Orders', icon: 'ticket' },
 ];
 
 // Which tab lights up for the current screen.
@@ -20,8 +20,9 @@ const ACTIVE_FOR = {
   order: 'menu',
   chat: 'chat',
   events: 'events',
-  rewards: 'rewards',
-  reservations: 'home',
+  wallet: 'wallet',
+  reservation: 'wallet',
+  rewards: '',
   vip: 'home',
   private: 'home',
   profile: '',
@@ -45,20 +46,15 @@ export default function TabBar() {
         if (t.center) {
           return (
             <Pressable key={t.key} style={styles.tab} onPress={() => go(t.key)}>
-              <LinearGradient
-                colors={[colors.amber, colors.red]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.centerBtn}
-              >
-                <Text style={{ fontSize: 22 }}>{t.icon}</Text>
-              </LinearGradient>
+              <View style={[styles.centerBtn, { backgroundColor: colors.amber }]}>
+                <Icon name={t.icon} size={24} color="#fff" />
+              </View>
             </Pressable>
           );
         }
         return (
           <Pressable key={t.key} style={styles.tab} onPress={() => go(t.key)}>
-            <Text style={{ fontSize: 21 }}>{t.icon}</Text>
+            <Icon name={t.icon} size={22} color={color} />
             <Text style={[styles.label, { color }]}>{t.label}</Text>
           </Pressable>
         );
@@ -81,7 +77,7 @@ const styles = StyleSheet.create({
   centerBtn: {
     width: 46,
     height: 46,
-    borderRadius: 15,
+    borderRadius: 0,
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: -14,

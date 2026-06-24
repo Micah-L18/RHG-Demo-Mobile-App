@@ -1,20 +1,27 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, Pressable, ScrollView, StyleSheet } from 'react-native';
+import { View, Text, Pressable, ScrollView, TextInput, StyleSheet } from 'react-native';
 import { useApp } from '../context/AppContext.js';
 import { api } from '../api.js';
+import { Icon } from '../components/icons.js';
 import { FONTS } from '../theme.js';
 
 const CATEGORIES = [
+  { id: 'happyhour', label: 'Happy Hour' },
   { id: 'cocktails', label: 'Cocktails' },
+  { id: 'beer', label: 'Beer' },
+  { id: 'wine', label: 'Wine' },
+  { id: 'whiskey', label: 'Whiskey' },
   { id: 'food', label: 'Food' },
   { id: 'brunch', label: 'Brunch' },
 ];
 
 export default function MenuScreen() {
-  const { colors, location, cart, cartCount, cartTotal, addToCart, clearCart, push, showToast } = useApp();
-  const [category, setCategory] = useState('cocktails');
+  const { colors, location, cart, cartCount, cartTotal, addToCart, clearCart, push, showToast, requestOrderConfirm, params } = useApp();
+  const [category, setCategory] = useState(
+    CATEGORIES.some((c) => c.id === params?.category) ? params.category : 'cocktails'
+  );
   const [menu, setMenu] = useState(null);
-  const [placing, setPlacing] = useState(false);
+  const [query, setQuery] = useState('');
   const hh = location?.happy_hour || {};
 
   useEffect(() => {
@@ -23,25 +30,35 @@ export default function MenuScreen() {
     return () => { alive = false; };
   }, [location.id]);
 
-  const items = (menu?.items || []).filter((i) => i.category === category);
+  const q = query.trim().toLowerCase();
+  const searching = q.length > 0;
+  // The Happy Hour tab spans categories — it's every item with a happy-hour price.
+  const isHH = category === 'happyhour';
+  const items = searching
+    ? (menu?.items || []).filter((i) =>
+        i.name.toLowerCase().includes(q) || (i.descr || '').toLowerCase().includes(q))
+    : isHH
+      ? (menu?.items || []).filter((i) => i.hh_price != null)
+      : (menu?.items || []).filter((i) => i.category === category);
 
   const onAdd = (item) => {
     addToCart(item);
-    showToast('🥃', `${item.name} added`, 'Tap Place order to check out');
+    showToast(item.icon || 'cocktail', `${item.name} added`, 'Tap Review order to check out');
   };
 
-  const placeOrder = async () => {
-    if (placing || !cart.length) return;
-    setPlacing(true);
-    try {
-      const { order } = await api.placeOrder({ location_id: location.id, items: cart.map((i) => ({ slug: i.slug, qty: i.qty })) });
-      clearCart();
-      push('order', { order });
-    } catch (e) {
-      showToast('⚠️', 'Could not place order', e.message);
-    } finally {
-      setPlacing(false);
-    }
+  const reviewOrder = () => {
+    if (!cart.length) return;
+    requestOrderConfirm(
+      {
+        location_id: location.id,
+        location_city: location.city,
+        items: cart.map((i) => ({ slug: i.slug, name: i.name, unit: i.unit, qty: i.qty })),
+        total: cartTotal,
+        item_count: cartCount,
+        happy_hour: !!hh.active,
+      },
+      (order) => { clearCart(); push('order', { order }); }
+    );
   };
 
   return (
@@ -50,6 +67,25 @@ export default function MenuScreen() {
         <View style={{ paddingHorizontal: 18 }}>
           <Text style={[styles.title, { color: colors.ink }]}>The Menu</Text>
           <Text style={[styles.sub, { color: colors.muted }]}>{location.city} · Southern kitchen & craft bar</Text>
+
+          <View style={[styles.search, { backgroundColor: colors.surface2, borderColor: colors.line }]}>
+            <Icon name="search" size={17} color={colors.muted} />
+            <TextInput
+              value={query}
+              onChangeText={setQuery}
+              placeholder="Search the menu…"
+              placeholderTextColor={colors.muted}
+              style={[styles.searchInput, { color: colors.ink }]}
+              returnKeyType="search"
+              autoCorrect={false}
+              clearButtonMode="while-editing"
+            />
+            {searching && (
+              <Pressable onPress={() => setQuery('')} hitSlop={8}>
+                <Icon name="close" size={16} color={colors.muted} />
+              </Pressable>
+            )}
+          </View>
         </View>
 
         {hh.active && (
@@ -61,26 +97,31 @@ export default function MenuScreen() {
           </View>
         )}
 
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 18, gap: 8, paddingVertical: 14 }}>
-          {CATEGORIES.map((c) => {
-            const sel = category === c.id;
-            return (
-              <Pressable
-                key={c.id}
-                onPress={() => setCategory(c.id)}
-                style={[styles.chip, { backgroundColor: sel ? colors.amber : colors.surface, borderColor: sel ? colors.amber : colors.line }]}
-              >
-                <Text style={[styles.chipText, { color: sel ? colors.onAmber : colors.ink }]}>{c.label.toUpperCase()}</Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
+        {!searching && (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 18, gap: 8, paddingVertical: 14 }}>
+            {CATEGORIES.map((c) => {
+              const sel = category === c.id;
+              return (
+                <Pressable
+                  key={c.id}
+                  onPress={() => setCategory(c.id)}
+                  style={[styles.chip, { backgroundColor: sel ? colors.amber : colors.surface, borderColor: sel ? colors.amber : colors.line }]}
+                >
+                  <Text style={[styles.chipText, { color: sel ? colors.onAmber : colors.ink }]}>{c.label.toUpperCase()}</Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        )}
 
-        <View style={{ paddingHorizontal: 18 }}>
+        <View style={{ paddingHorizontal: 18, paddingTop: searching ? 14 : 0 }}>
+          {searching && items.length === 0 && (
+            <Text style={[styles.noResults, { color: colors.muted }]}>No menu items match “{query.trim()}”.</Text>
+          )}
           {items.map((item) => (
             <View key={item.slug} style={[styles.row, { borderBottomColor: colors.line }]}>
               <View style={[styles.thumb, { backgroundColor: colors.chip }]}>
-                <Text style={{ fontSize: 26 }}>{item.emoji}</Text>
+                <Icon name={item.icon} size={28} color={colors.amber} />
               </View>
               <View style={{ flex: 1 }}>
                 <View style={styles.nameRow}>
@@ -111,8 +152,8 @@ export default function MenuScreen() {
             <Text style={[styles.cartCount, { color: colors.muted }]}>{cartCount} item{cartCount > 1 ? 's' : ''} · {location.city}</Text>
             <Text style={[styles.cartTotal, { color: colors.ink }]}>${cartTotal.toFixed(2)}</Text>
           </View>
-          <Pressable onPress={placeOrder} style={[styles.cartBtn, { backgroundColor: colors.ink }]}>
-            <Text style={[styles.cartBtnText, { color: colors.bg }]}>{placing ? 'PLACING…' : 'PLACE ORDER →'}</Text>
+          <Pressable onPress={reviewOrder} style={[styles.cartBtn, { backgroundColor: colors.ink }]}>
+            <Text style={[styles.cartBtnText, { color: colors.bg }]}>REVIEW ORDER →</Text>
           </Pressable>
         </View>
       )}
@@ -123,26 +164,29 @@ export default function MenuScreen() {
 const styles = StyleSheet.create({
   title: { fontFamily: FONTS.display, fontSize: 30 },
   sub: { fontFamily: FONTS.body, fontSize: 12.5, marginTop: 3 },
-  hhNote: { flexDirection: 'row', alignItems: 'center', gap: 9, marginHorizontal: 18, marginTop: 14, borderRadius: 14, borderWidth: 1, borderStyle: 'dashed', paddingVertical: 11, paddingHorizontal: 14 },
-  hhDot: { width: 7, height: 7, borderRadius: 4 },
+  search: { flexDirection: 'row', alignItems: 'center', gap: 9, marginTop: 14, borderWidth: 1, borderRadius: 0, paddingHorizontal: 13, paddingVertical: 10 },
+  searchInput: { flex: 1, padding: 0, fontFamily: FONTS.body, fontSize: 14.5 },
+  noResults: { fontFamily: FONTS.body, fontSize: 13.5, textAlign: 'center', marginTop: 30, lineHeight: 20 },
+  hhNote: { flexDirection: 'row', alignItems: 'center', gap: 9, marginHorizontal: 18, marginTop: 14, borderRadius: 0, borderWidth: 1, borderStyle: 'dashed', paddingVertical: 11, paddingHorizontal: 14 },
+  hhDot: { width: 7, height: 7, borderRadius: 0 },
   hhNoteText: { fontFamily: FONTS.bodySemi, fontSize: 12.5, flex: 1 },
-  chip: { borderWidth: 1, borderRadius: 22, paddingVertical: 8, paddingHorizontal: 15 },
+  chip: { borderWidth: 1, borderRadius: 0, paddingVertical: 8, paddingHorizontal: 15 },
   chipText: { fontFamily: FONTS.heading, fontSize: 12.5, letterSpacing: 0.5 },
   row: { flexDirection: 'row', gap: 13, paddingVertical: 14, borderBottomWidth: 1, alignItems: 'center' },
-  thumb: { width: 60, height: 60, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+  thumb: { width: 60, height: 60, borderRadius: 0, alignItems: 'center', justifyContent: 'center' },
   nameRow: { flexDirection: 'row', alignItems: 'center', gap: 7 },
   name: { fontFamily: FONTS.bodyXBold, fontSize: 14.5 },
-  hhBadge: { borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2 },
+  hhBadge: { borderRadius: 0, paddingHorizontal: 6, paddingVertical: 2 },
   hhBadgeText: { fontFamily: FONTS.heading, fontSize: 9, letterSpacing: 0.5, color: '#fff' },
   desc: { fontFamily: FONTS.body, fontSize: 12, marginTop: 3, lineHeight: 16 },
   priceRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 7 },
   price: { fontFamily: FONTS.bodyXBold, fontSize: 14 },
   orig: { fontFamily: FONTS.body, fontSize: 12, textDecorationLine: 'line-through' },
-  addBtn: { width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  addBtn: { width: 38, height: 38, borderRadius: 0, alignItems: 'center', justifyContent: 'center' },
   addText: { fontSize: 24, fontFamily: FONTS.bodyBold, lineHeight: 26 },
   cartBar: { position: 'absolute', left: 0, right: 0, bottom: 0, borderTopWidth: 1, paddingHorizontal: 18, paddingTop: 12, paddingBottom: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   cartCount: { fontFamily: FONTS.body, fontSize: 12 },
   cartTotal: { fontFamily: FONTS.display, fontSize: 22 },
-  cartBtn: { borderRadius: 13, paddingVertical: 14, paddingHorizontal: 22 },
+  cartBtn: { borderRadius: 0, paddingVertical: 14, paddingHorizontal: 22 },
   cartBtnText: { fontFamily: FONTS.heading, fontSize: 14, letterSpacing: 1 },
 });

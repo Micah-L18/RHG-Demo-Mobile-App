@@ -90,6 +90,30 @@ CHAT_MODEL=claude-opus-4-8     # or claude-sonnet-4-6 for lower cost
 
 ---
 
+## Run with Docker
+
+Deploy the whole demo (API + a static web build of the app) with one command:
+
+```bash
+cp .env.example .env        # optional — defaults work; add ANTHROPIC_API_KEY for Claude
+docker compose up --build
+```
+
+- **App:** http://localhost:8081
+- **API:** http://localhost:4000  (health at `/api/health`, WebSocket at `/ws`)
+
+The database is seeded automatically and persists in the `whiskeyrow-data` volume
+across restarts. Re-seed with `docker compose exec server npm run seed`.
+
+Notes:
+- `ANTHROPIC_API_KEY` is read at **runtime** — set it in `.env` and run
+  `docker compose up -d` to enable Claude (no rebuild needed).
+- The web app's API URL is baked at **build time** from `EXPO_PUBLIC_API_HOST` /
+  `EXPO_PUBLIC_API_PORT`; for a remote host set those and `docker compose build web`.
+- Native iOS/Android still run via Expo (see below) — only the web build is containerized.
+
+---
+
 ## The 60-second demo
 
 1. **Open the AI chat**, type *"Order me two Old Fashioneds."*

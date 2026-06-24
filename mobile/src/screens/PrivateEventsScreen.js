@@ -3,7 +3,8 @@ import { View, Text, Pressable, TextInput, ScrollView, StyleSheet } from 'react-
 import { useApp } from '../context/AppContext.js';
 import { api } from '../api.js';
 import { FONTS } from '../theme.js';
-import { Chevron } from '../components/icons.js';
+import { Chevron, Icon } from '../components/icons.js';
+import DatePickerField from '../components/DatePickerField.js';
 
 const EVENT_TYPES = ['Birthday', 'Corporate buyout', 'Bachelorette', 'Bachelor', 'Other'];
 
@@ -28,7 +29,7 @@ export default function PrivateEventsScreen() {
       });
       setSubmitted(true);
     } catch (e) {
-      showToast('⚠️', 'Could not submit', e.message);
+      showToast('warning', 'Could not submit', e.message);
     }
   };
 
@@ -71,13 +72,7 @@ export default function PrivateEventsScreen() {
 
           <View style={{ marginTop: 16 }}>
             <Text style={[styles.label, { color: colors.muted }]}>DATE</Text>
-            <TextInput
-              value={date}
-              onChangeText={setDate}
-              placeholder="e.g. Sat Aug 16"
-              placeholderTextColor={colors.muted}
-              style={[styles.input, { backgroundColor: colors.surface2, borderColor: colors.line, color: colors.ink }]}
-            />
+            <DatePickerField value={date} onChange={setDate} placeholder="Select a date" />
           </View>
 
           <View style={{ marginTop: 16 }}>
@@ -123,7 +118,7 @@ export default function PrivateEventsScreen() {
       ) : (
         <View style={[styles.successCard, { borderColor: colors.green, backgroundColor: colors.surface }]}>
           <View style={[styles.successCircle, { backgroundColor: colors.green }]}>
-            <Text style={styles.successCheck}>✓</Text>
+            <Icon name="check" size={30} color="#fff" />
           </View>
           <Text style={[styles.successTitle, { color: colors.ink }]}>INQUIRY SENT!</Text>
           <Text style={[styles.successBody, { color: colors.ink2 }]}>
@@ -145,17 +140,17 @@ const styles = StyleSheet.create({
   sub: { fontFamily: FONTS.body, fontSize: 12.5, marginTop: 3 },
   label: { fontFamily: FONTS.headingMed, fontSize: 11, letterSpacing: 1.5, marginBottom: 9 },
   chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  chip: { borderWidth: 1, borderRadius: 20, paddingVertical: 8, paddingHorizontal: 14 },
+  chip: { borderWidth: 1, borderRadius: 0, paddingVertical: 8, paddingHorizontal: 14 },
   chipText: { fontFamily: FONTS.bodySemi, fontSize: 13 },
-  input: { borderWidth: 1, borderRadius: 14, paddingVertical: 14, paddingHorizontal: 15, fontFamily: FONTS.body, fontSize: 15, marginTop: 8 },
-  submitBtn: { marginTop: 24, borderRadius: 14, paddingVertical: 16, alignItems: 'center' },
+  input: { borderWidth: 1, borderRadius: 0, paddingVertical: 14, paddingHorizontal: 15, fontFamily: FONTS.body, fontSize: 15, marginTop: 8 },
+  submitBtn: { marginTop: 24, borderRadius: 0, paddingVertical: 16, alignItems: 'center' },
   submitText: { fontFamily: FONTS.heading, fontSize: 15, letterSpacing: 1 },
   helper: { fontFamily: FONTS.body, fontSize: 12, textAlign: 'center', marginTop: 12 },
-  successCard: { borderWidth: 1, borderRadius: 18, padding: 20, alignItems: 'center', marginTop: 18 },
-  successCircle: { width: 54, height: 54, borderRadius: 27, alignItems: 'center', justifyContent: 'center' },
+  successCard: { borderWidth: 1, borderRadius: 0, padding: 20, alignItems: 'center', marginTop: 18 },
+  successCircle: { width: 54, height: 54, borderRadius: 0, alignItems: 'center', justifyContent: 'center' },
   successCheck: { color: '#fff', fontSize: 28 },
   successTitle: { fontFamily: FONTS.heading, fontSize: 18, marginTop: 12 },
   successBody: { fontFamily: FONTS.body, fontSize: 13.5, textAlign: 'center', marginTop: 6, lineHeight: 20 },
-  againBtn: { borderWidth: 1, borderRadius: 13, paddingVertical: 13, paddingHorizontal: 22, marginTop: 16 },
+  againBtn: { borderWidth: 1, borderRadius: 0, paddingVertical: 13, paddingHorizontal: 22, marginTop: 16 },
   againText: { fontFamily: FONTS.bodyBold, fontSize: 14 },
 });

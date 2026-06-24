@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import { Animated, View, Text, StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApp } from '../context/AppContext.js';
+import { Icon } from './icons.js';
 import { FONTS } from '../theme.js';
 
 export default function Toast() {
@@ -31,7 +32,7 @@ export default function Toast() {
     >
       <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.line, borderLeftColor: colors.amber }]}>
         <View style={[styles.icon, { backgroundColor: colors.amber }]}>
-          <Text style={{ fontSize: 19, color: colors.onAmber }}>{toast.icon}</Text>
+          <Icon name={toast.icon} size={20} color={colors.onAmber} />
         </View>
         <View style={{ flex: 1 }}>
           <Text style={[styles.title, { color: colors.ink }]}>{toast.title}</Text>
@@ -50,7 +51,7 @@ const styles = StyleSheet.create({
     gap: 12,
     borderWidth: 1,
     borderLeftWidth: 4,
-    borderRadius: 16,
+    borderRadius: 0,
     padding: 13,
     shadowColor: '#000',
     shadowOpacity: 0.18,
@@ -58,7 +59,7 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 10 },
     elevation: 8,
   },
-  icon: { width: 38, height: 38, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
+  icon: { width: 38, height: 38, borderRadius: 0, alignItems: 'center', justifyContent: 'center' },
   title: { fontFamily: FONTS.bodyXBold, fontSize: 14 },
   sub: { fontFamily: FONTS.body, fontSize: 12.5, marginTop: 1 },
 });

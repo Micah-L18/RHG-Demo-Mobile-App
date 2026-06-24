@@ -1,0 +1,31 @@
+services:
+  server:
+    build: ./server
+    image: whiskey-row-server
+    ports:
+      - "4000:4000"
+    environment:
+      - PORT=4000
+      - APP_SECRET=${APP_SECRET:-whiskey-row-demo-secret-change-me}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - CHAT_MODEL=${CHAT_MODEL:-claude-opus-4-8}
+      - DEMO_FORCE_HAPPY_HOUR=${DEMO_FORCE_HAPPY_HOUR:-true}
+    volumes:
+      - whiskeyrow-data:/app/data          # SQLite persists across restarts
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ./mobile
+      args:
+        EXPO_PUBLIC_API_HOST: ${EXPO_PUBLIC_API_HOST:-localhost}
+        EXPO_PUBLIC_API_PORT: ${EXPO_PUBLIC_API_PORT:-4000}
+    image: whiskey-row-web
+    ports:
+      - "8081:80"
+    depends_on:
+      - server
+    restart: unless-stopped
+
+volumes:
+  whiskeyrow-data:

@@ -35,11 +35,13 @@ export const api = {
 
   // events
   events: (loc) => request(`/locations/${loc}/events`),
-  rsvpEvent: (eventId) => request(`/events/${eventId}/rsvp`, { method: 'POST' }),
+  bookTableService: (eventId, body) => request(`/events/${eventId}/book`, { method: 'POST', body }),
+  cancelTableBooking: (eventId) => request(`/events/${eventId}/book/cancel`, { method: 'POST' }),
 
   // vip
   vip: (loc) => request(`/locations/${loc}/vip`),
   requestVip: (body) => request('/vip/request', { method: 'POST', body }),
+  vipRequests: () => request('/vip/requests'),
 
   // reservations
   availability: (loc, params = {}) => {
@@ -48,6 +50,7 @@ export const api = {
   },
   createReservation: (body) => request('/reservations', { method: 'POST', body }),
   reservations: () => request('/reservations'),
+  bookings: () => request('/bookings'),
   cancelReservation: (id) => request(`/reservations/${id}/cancel`, { method: 'POST' }),
 
   // orders
@@ -65,6 +68,7 @@ export const api = {
 
   // private events
   privateEvent: (body) => request('/private-events', { method: 'POST', body }),
+  privateEvents: () => request('/private-events'),
 
   // chat
   chat: (body) => request('/chat', { method: 'POST', body }),

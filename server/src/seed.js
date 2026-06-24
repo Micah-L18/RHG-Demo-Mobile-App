@@ -1,6 +1,6 @@
 import { db, initSchema } from './db.js';
 import {
-  LOCATIONS, MENU, EVENTS, OFFERS, INVITES, VIP_PACKAGES, DEMO_USER,
+  LOCATIONS, MENU, EVENTS, OFFERS, INVITES, DEMO_USER,
 } from './data/seed-data.js';
 
 // Populate reference data. Safe to call on every boot — it only seeds when the
@@ -14,8 +14,15 @@ export function seedReferenceData({ reset = false } = {}) {
     return;
   }
 
+  // Clear children before parents so foreign_keys = ON is satisfied. The user's
+  // accumulated demo activity references the reference rows, so it must go too;
+  // the `users` row is left intact (ensureDemoUser restores the demo account).
   const wipe = db.transaction(() => {
-    for (const t of ['menu_items', 'events', 'vip_packages', 'offers', 'invites', 'locations']) {
+    for (const t of [
+      'order_items', 'orders', 'reservations', 'vip_requests', 'event_bookings',
+      'redemptions', 'invite_rsvps', 'private_event_inquiries',
+      'menu_items', 'events', 'offers', 'invites', 'locations',
+    ]) {
       db.prepare(`DELETE FROM ${t}`).run();
     }
   });
@@ -26,16 +33,12 @@ export function seedReferenceData({ reset = false } = {}) {
     VALUES (@id, @city, @state, @short, @tagline, @has_dining, @hh_start, @hh_end)
   `);
   const insertMenu = db.prepare(`
-    INSERT INTO menu_items (location_id, category, slug, name, emoji, descr, price, hh_price)
-    VALUES (@location_id, @category, @slug, @name, @emoji, @descr, @price, @hh_price)
+    INSERT INTO menu_items (location_id, category, slug, name, icon, descr, price, hh_price)
+    VALUES (@location_id, @category, @slug, @name, @icon, @descr, @price, @hh_price)
   `);
   const insertEvent = db.prepare(`
-    INSERT INTO events (location_id, slug, title, day, time, descr, free)
-    VALUES (@location_id, @slug, @title, @day, @time, @descr, @free)
-  `);
-  const insertVip = db.prepare(`
-    INSERT INTO vip_packages (location_id, slug, name, minimum, capacity, perks_json)
-    VALUES (@location_id, @slug, @name, @minimum, @capacity, @perks_json)
+    INSERT INTO events (location_id, slug, title, day, time, descr, free, image)
+    VALUES (@location_id, @slug, @title, @day, @time, @descr, @free, @image)
   `);
   const insertOffer = db.prepare(`INSERT OR REPLACE INTO offers (id, name, icon, detail) VALUES (@id, @name, @icon, @detail)`);
   const insertInvite = db.prepare(`INSERT OR REPLACE INTO invites (id, name, icon, when_label, detail) VALUES (@id, @name, @icon, @when_label, @detail)`);
@@ -51,7 +54,7 @@ export function seedReferenceData({ reset = false } = {}) {
             category,
             slug: it.id,
             name: it.name,
-            emoji: it.emoji,
+            icon: it.icon,
             descr: it.desc,
             price: it.price,
             hh_price: it.hh,
@@ -68,19 +71,10 @@ export function seedReferenceData({ reset = false } = {}) {
           time: ev.time,
           descr: ev.desc,
           free: ev.free,
+          image: ev.image ?? null,
         });
       }
 
-      for (const pk of VIP_PACKAGES) {
-        insertVip.run({
-          location_id: loc.id,
-          slug: pk.id,
-          name: pk.name,
-          minimum: pk.minimum,
-          capacity: pk.capacity,
-          perks_json: JSON.stringify(pk.perks),
-        });
-      }
     }
 
     for (const o of OFFERS) insertOffer.run(o);
@@ -93,7 +87,7 @@ export function seedReferenceData({ reset = false } = {}) {
   ensureDemoUser();
 }
 
-// The single demo guest (Cody Reyes). Returned by /api/auth/login.
+// The single demo guest (Micah Lloyd). Returned by /api/auth/login.
 export function ensureDemoUser() {
   const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(DEMO_USER.email);
   if (existing) return existing.id;

@@ -1,21 +1,22 @@
 import React, { useRef, useState } from 'react';
 import { View, Text, Pressable, ScrollView, TextInput, KeyboardAvoidingView, Platform, StyleSheet } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
 import { useApp } from '../context/AppContext.js';
 import { api } from '../api.js';
+import { paymentLabel } from '../payments.js';
+import ChatMarkdown from '../components/ChatMarkdown.js';
+import { Icon } from '../components/icons.js';
 import { FONTS } from '../theme.js';
 
 const SUGGESTIONS = [
   "What's cheap right now?",
-  'Order me two Old Fashioneds',
+  "Order me two Same Ol' Fashioneds",
   'Any live music this weekend?',
   'What offers do I have?',
   'Book a table for 4',
 ];
 
 export default function ChatScreen() {
-  const { colors, location, push, go } = useApp();
-  const [messages, setMessages] = useState([]);
+  const { colors, location, push, go, requestOrderConfirm, requestBookingConfirm, chatMessages: messages, setChatMessages: setMessages } = useApp();
   const [typing, setTyping] = useState(false);
   const [input, setInput] = useState('');
   const scrollRef = useRef(null);
@@ -25,12 +26,41 @@ export default function ChatScreen() {
   const runAction = async (action) => {
     if (!action) return;
     switch (action.kind) {
+      case 'confirm_order':
+        requestOrderConfirm(action.draft, (order) => {
+          setMessages((m) => [
+            ...m,
+            {
+              role: 'bot',
+              text: `You're all set — order #${order.short_code || order.id} is in for $${Number(order.total).toFixed(2)}, paid with ${paymentLabel(order.payment_method)}. Your pickup QR is ready.`,
+              action: { kind: 'view_order', label: 'View order & QR', order_id: order.id },
+            },
+          ]);
+          push('order', { order });
+        });
+        break;
+      case 'confirm_booking':
+        requestBookingConfirm(action.draft, (draft) => {
+          const pending = draft.booking_kind === 'vip' || draft.booking_kind === 'private';
+          setMessages((m) => [
+            ...m,
+            {
+              role: 'bot',
+              text: pending
+                ? `Done — your ${draft.title} request is in. A host will follow up to confirm. You'll find it under Reservations.`
+                : `You're all set — ${draft.title} is booked. Show the QR pass under Reservations when you arrive.`,
+              action: { kind: 'open_reservations', label: 'View in reservations' },
+            },
+          ]);
+          go('wallet', { tab: 'reservations' });
+        });
+        break;
       case 'view_order':
         try { const { order } = await api.order(action.order_id); push('order', { order }); } catch { /* noop */ }
         break;
       case 'open_events': go('events'); break;
       case 'open_vip': push('vip'); break;
-      case 'open_reservations': push('reservations'); break;
+      case 'open_reservations': go('wallet', { tab: 'reservations' }); break;
       case 'open_rewards': go('rewards'); break;
       case 'open_menu': go('menu'); break;
       default: break;
@@ -68,7 +98,7 @@ export default function ChatScreen() {
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={90}>
       <View style={[styles.chatHeader, { borderBottomColor: colors.line }]}>
-        <LinearGradient colors={[colors.amber, colors.red]} style={styles.botAvatar}><Text style={{ fontSize: 20 }}>🤠</Text></LinearGradient>
+        <View style={[styles.botAvatar, { backgroundColor: colors.heroBg }]}><Icon name="hat" size={22} color="#fff" /></View>
         <View>
           <Text style={[styles.chatTitle, { color: colors.ink }]}>ASK WHISKEY ROW</Text>
           <View style={styles.statusLine}>
@@ -89,9 +119,9 @@ export default function ChatScreen() {
             return (
               <View key={i} style={styles.toolWrap}>
                 <View style={[styles.toolChip, { backgroundColor: colors.surface2, borderColor: colors.line }]}>
-                  <Text style={{ color: colors.amber }}>⚙</Text>
+                  <Icon name="gear" size={13} color={colors.amber} />
                   <Text style={[styles.toolText, { color: colors.ink2 }]} numberOfLines={1}>{m.text}</Text>
-                  <Text style={{ color: m.ok ? colors.green : colors.red }}>{m.ok ? '✓' : '✕'}</Text>
+                  <Icon name={m.ok ? 'check' : 'close'} size={13} color={m.ok ? colors.green : colors.red} />
                 </View>
               </View>
             );
@@ -107,10 +137,10 @@ export default function ChatScreen() {
           }
           return (
             <View key={i} style={styles.botRow}>
-              <LinearGradient colors={[colors.amber, colors.red]} style={styles.botMini}><Text style={{ fontSize: 14 }}>🤠</Text></LinearGradient>
+              <View style={[styles.botMini, { backgroundColor: colors.heroBg }]}><Icon name="hat" size={16} color="#fff" /></View>
               <View style={{ flexShrink: 1 }}>
                 <View style={[styles.botBubble, { backgroundColor: colors.surface, borderColor: colors.line }]}>
-                  <Text style={[styles.botText, { color: colors.ink }]}>{m.text}</Text>
+                  <ChatMarkdown text={m.text} color={colors.ink} style={styles.botText} />
                 </View>
                 {m.action && (
                   <Pressable onPress={() => runAction(m.action)} style={[styles.actionBtn, { backgroundColor: colors.ink }]}>
@@ -123,7 +153,7 @@ export default function ChatScreen() {
         })}
         {typing && (
           <View style={styles.botRow}>
-            <LinearGradient colors={[colors.amber, colors.red]} style={styles.botMini}><Text style={{ fontSize: 14 }}>🤠</Text></LinearGradient>
+            <View style={[styles.botMini, { backgroundColor: colors.heroBg }]}><Icon name="hat" size={16} color="#fff" /></View>
             <View style={[styles.botBubble, { backgroundColor: colors.surface, borderColor: colors.line, flexDirection: 'row', gap: 4 }]}>
               <View style={[styles.typingDot, { backgroundColor: colors.muted }]} />
               <View style={[styles.typingDot, { backgroundColor: colors.muted }]} />
@@ -152,7 +182,7 @@ export default function ChatScreen() {
             returnKeyType="send"
           />
           <Pressable onPress={() => send()} style={[styles.sendBtn, { backgroundColor: colors.amber }]}>
-            <Text style={{ color: colors.onAmber, fontSize: 18 }}>↑</Text>
+            <Icon name="send" size={20} color={colors.onAmber} />
           </Pressable>
         </View>
       </View>
@@ -162,29 +192,29 @@ export default function ChatScreen() {
 
 const styles = StyleSheet.create({
   chatHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 18, paddingBottom: 10, borderBottomWidth: 1 },
-  botAvatar: { width: 40, height: 40, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
+  botAvatar: { width: 40, height: 40, borderRadius: 0, alignItems: 'center', justifyContent: 'center' },
   chatTitle: { fontFamily: FONTS.heading, fontSize: 15, letterSpacing: 0.5 },
   statusLine: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 1 },
-  onlineDot: { width: 6, height: 6, borderRadius: 3 },
+  onlineDot: { width: 6, height: 6, borderRadius: 0 },
   chatStatus: { fontFamily: FONTS.body, fontSize: 11.5 },
   empty: { fontFamily: FONTS.body, fontSize: 13.5, textAlign: 'center', lineHeight: 20, marginTop: 30, paddingHorizontal: 20 },
   toolWrap: { alignItems: 'center', marginVertical: 7 },
-  toolChip: { flexDirection: 'row', alignItems: 'center', gap: 7, borderWidth: 1, borderRadius: 20, paddingVertical: 6, paddingHorizontal: 12, maxWidth: '92%' },
+  toolChip: { flexDirection: 'row', alignItems: 'center', gap: 7, borderWidth: 1, borderRadius: 0, paddingVertical: 6, paddingHorizontal: 12, maxWidth: '92%' },
   toolText: { fontFamily: FONTS.headingMed, fontSize: 11, flexShrink: 1 },
   userRow: { alignItems: 'flex-end', marginVertical: 6 },
-  userBubble: { maxWidth: '80%', borderRadius: 18, borderBottomRightRadius: 5, paddingVertical: 10, paddingHorizontal: 14 },
+  userBubble: { maxWidth: '80%', borderRadius: 0, borderBottomRightRadius: 0, paddingVertical: 10, paddingHorizontal: 14 },
   userText: { fontFamily: FONTS.body, fontSize: 14, lineHeight: 19 },
   botRow: { flexDirection: 'row', gap: 9, alignItems: 'flex-end', marginVertical: 6 },
-  botMini: { width: 28, height: 28, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
-  botBubble: { maxWidth: '85%', borderWidth: 1, borderRadius: 18, borderBottomLeftRadius: 5, paddingVertical: 11, paddingHorizontal: 14 },
+  botMini: { width: 28, height: 28, borderRadius: 0, alignItems: 'center', justifyContent: 'center' },
+  botBubble: { maxWidth: '85%', borderWidth: 1, borderRadius: 0, borderBottomLeftRadius: 0, paddingVertical: 11, paddingHorizontal: 14 },
   botText: { fontFamily: FONTS.body, fontSize: 14, lineHeight: 20 },
-  actionBtn: { alignSelf: 'flex-start', marginTop: 8, borderRadius: 12, paddingVertical: 10, paddingHorizontal: 15 },
+  actionBtn: { alignSelf: 'flex-start', marginTop: 8, borderRadius: 0, paddingVertical: 10, paddingHorizontal: 15 },
   actionText: { fontFamily: FONTS.heading, fontSize: 12, letterSpacing: 0.5, textTransform: 'uppercase' },
-  typingDot: { width: 7, height: 7, borderRadius: 4 },
+  typingDot: { width: 7, height: 7, borderRadius: 0 },
   inputArea: { borderTopWidth: 1, paddingHorizontal: 14, paddingTop: 8, paddingBottom: 10 },
-  sugChip: { borderWidth: 1, borderRadius: 18, paddingVertical: 8, paddingHorizontal: 13 },
+  sugChip: { borderWidth: 1, borderRadius: 0, paddingVertical: 8, paddingHorizontal: 13 },
   sugText: { fontFamily: FONTS.bodySemi, fontSize: 12.5 },
   inputRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  input: { flex: 1, borderWidth: 1, borderRadius: 22, paddingHorizontal: 16, paddingVertical: 12, fontFamily: FONTS.body, fontSize: 14 },
-  sendBtn: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
+  input: { flex: 1, borderWidth: 1, borderRadius: 0, paddingHorizontal: 16, paddingVertical: 12, fontFamily: FONTS.body, fontSize: 14 },
+  sendBtn: { width: 44, height: 44, borderRadius: 0, alignItems: 'center', justifyContent: 'center' },
 });

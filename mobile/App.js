@@ -11,6 +11,8 @@ import Header from './src/components/Header.js';
 import TabBar from './src/components/TabBar.js';
 import Toast from './src/components/Toast.js';
 import LocationSheet from './src/components/LocationSheet.js';
+import OrderConfirmSheet from './src/components/OrderConfirmSheet.js';
+import BookingConfirmSheet from './src/components/BookingConfirmSheet.js';
 
 import WelcomeScreen from './src/screens/WelcomeScreen.js';
 import HomeScreen from './src/screens/HomeScreen.js';
@@ -19,7 +21,8 @@ import OrderScreen from './src/screens/OrderScreen.js';
 import ChatScreen from './src/screens/ChatScreen.js';
 import EventsScreen from './src/screens/EventsScreen.js';
 import RewardsScreen from './src/screens/RewardsScreen.js';
-import ReservationsScreen from './src/screens/ReservationsScreen.js';
+import WalletScreen from './src/screens/WalletScreen.js';
+import ReservationScreen from './src/screens/ReservationScreen.js';
 import VipScreen from './src/screens/VipScreen.js';
 import PrivateEventsScreen from './src/screens/PrivateEventsScreen.js';
 import ProfileScreen from './src/screens/ProfileScreen.js';
@@ -31,7 +34,8 @@ const SCREENS = {
   chat: ChatScreen,
   events: EventsScreen,
   rewards: RewardsScreen,
-  reservations: ReservationsScreen,
+  wallet: WalletScreen,
+  reservation: ReservationScreen,
   vip: VipScreen,
   private: PrivateEventsScreen,
   profile: ProfileScreen,
@@ -73,6 +77,8 @@ function Shell() {
       <TabBar />
       <Toast />
       <LocationSheet />
+      <OrderConfirmSheet />
+      <BookingConfirmSheet />
     </SafeAreaView>
   );
 }

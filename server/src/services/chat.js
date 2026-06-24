@@ -18,8 +18,9 @@ Whiskey Row has 4 locations: Scottsdale AZ, Gilbert AZ, Nashville TN, Denver CO.
 
 Rules:
 - Everything is location-scoped. Use the guest's home location (${loc ? loc.city : user.home_location}) unless they name a different one. Only ask for a location when it's genuinely ambiguous.
-- Use your tools to act — check the menu/happy hour, place drink orders, book tables, look up events, VIP packages, and the guest's Riot Rewards. Never make up prices, availability, or order numbers; call the tool.
-- Confirm the items and price before placing any paid order or booking. After ordering drinks, mention the pickup QR is ready.
+- Use your tools to act — check the menu/happy hour, stage drink orders, book tables, look up events, VIP packages, and the guest's Riot Rewards. Never make up prices, availability, or order numbers; call the tool.
+- To order drinks, call order_drinks to STAGE the order — this pops a confirmation card in the app with the items and price. It is NOT placed yet. Ask the guest to review and tap Confirm; don't claim the order is in or that the pickup QR is ready (the QR appears only after they confirm).
+- Bookings work the same way: to book a dining table (create_reservation), event table service (book_table_service), a VIP table (request_vip_table), or a private event (submit_private_event_inquiry), FIRST gather the details that tool needs — ask the guest for anything missing, or pull them all from a single message if they gave them. Then call the tool to STAGE the booking, which pops a confirmation card. It is NOT booked until the guest taps Confirm, so don't say it's booked/requested yet — say something like "review and confirm in the app."
 - Nashville does NOT take dining reservations (VIP table service & private events only). If asked, redirect to VIP.
 - Riot Rewards is offers + invites + birthday gifts — there is NO points system, so never mention points or a balance.
 - Keep replies short and mobile-friendly (a couple of sentences). Use the guest's first name occasionally.`;
@@ -37,13 +38,42 @@ function deriveActionAndSteps(trace) {
   const steps = trace.map((t) => ({ name: t.name, label: chipLabel(t), ok: t.ok }));
   let action = null;
   for (const t of trace) {
-    if (t.name === 'order_drinks' && t.ok && t.result?.id) {
-      action = { kind: 'view_order', label: 'View order & QR', order_id: t.result.id };
-    } else if ((t.name === 'check_reservation_availability' || t.name === 'create_reservation') && !action) {
+    if (t.name === 'order_drinks' && t.ok && t.result?.pending) {
+      // Hand the priced quote to the app, which renders a confirm modal and only
+      // places the order once the guest approves it.
+      action = {
+        kind: 'confirm_order',
+        label: 'Review & confirm order',
+        draft: {
+          location_id: t.result.location_id,
+          location_city: t.result.location_city,
+          items: t.result.items,
+          item_count: t.result.item_count,
+          total: t.result.total,
+          happy_hour: t.result.happy_hour,
+        },
+      };
+    } else if (t.ok && t.result?.pending && t.result?.booking_kind) {
+      // A staged booking (dining / table service / VIP / private event): the app
+      // renders the same confirm card as orders and only commits on tap.
+      action = {
+        kind: 'confirm_booking',
+        label: 'Review & confirm booking',
+        draft: {
+          booking_kind: t.result.booking_kind,
+          title: t.result.title,
+          location_id: t.result.location_id,
+          city: t.result.city,
+          image: t.result.image || null,
+          summary_rows: t.result.summary_rows,
+          commit: t.result.commit,
+        },
+      };
+    } else if (t.name === 'check_reservation_availability' && !action) {
       action = { kind: 'open_reservations', label: 'Open reservations' };
-    } else if ((t.name === 'get_vip_packages' || t.name === 'request_vip_table') && !action) {
+    } else if ((t.name === 'get_vip_info') && !action) {
       action = { kind: 'open_vip', label: 'Browse VIP' };
-    } else if ((t.name === 'get_events' || t.name === 'rsvp_event') && !action) {
+    } else if ((t.name === 'get_events') && !action) {
       action = { kind: 'open_events', label: 'See all events' };
     } else if ((t.name === 'get_rewards' || t.name === 'redeem_reward') && !action) {
       action = { kind: 'open_rewards', label: 'Open Riot Rewards' };
@@ -131,23 +161,34 @@ function runMock({ user, history, locationId }) {
     } else {
       reply = `Happy hour at ${city} runs ${hh.startLabel}–${hh.endLabel}. It's not live this second, but I can still get a round going.`;
     }
-  } else if (/order|round|drink|old fashioned|mule|peach|sweet tea|paloma|get me/.test(text)) {
-    // crude parse: "two old fashioneds"
+  } else if (/order|round|drink|cocktail|beer|wine|get me|fashioned|lemonade|marg|mockingbird|cooler|beach|burger|wings|nachos|pretzel|slider|fries|salmon|tenders|nacho|salad|waffle/.test(text)) {
+    // crude parse: "two same ol' fashioneds". Keywords are ordered specific →
+    // generic and substring-match real menu item names (see resolveItemSlug).
     let qty = 1;
     const m = text.match(/\b(a|an|one|two|three|four|five|six|seven|eight|\d+)\b/);
     if (m) qty = NUM_WORDS[m[1]] ?? parseInt(m[1], 10) ?? 1;
-    const names = ['old fashioned', 'mule', 'peach', 'sweet tea', 'paloma'];
-    const which = names.find((n) => text.includes(n)) || 'old fashioned';
+    const names = [
+      // cocktails
+      'fashioned', 'lemonade', 'marg', 'mockingbird', 'row 94', 'cola', 'apple of my eye', 'back porch', 'cooler', 'beach',
+      'espresso martini', 'bloody', 'mimosa',
+      // food (specific before generic)
+      'whiskey burger', 'double smash', 'all-american', 'recovery', 'burger', 'brisket nachos', 'nacho', 'wings',
+      'giant pretzel', 'pretzel', 'pickle', 'mozz', 'whiskey slider', 'jalapeño', 'slider', 'salmon', 'country fried steak',
+      'fish', 'tenders', 'mac', 'brisket sandwich', 'steak melt', 'hot chicken', 'buffalo', 'caesar', 'chopped',
+      'garlic fries', 'sweet potato', 'onion rings', 'fries', 'corn', 'cheesecake', 'mousse', 'chicken & waffles', 'waffle',
+      'burrito', 'french toast',
+    ];
+    const which = names.find((n) => text.includes(n)) || 'back porch cooler';
     const order = call('order_drinks', { location: locationId, items: [{ item: which, quantity: qty }] });
     if (order.error) {
       reply = `Hmm — ${order.error}`;
     } else {
-      reply = `Done! ${order.item_count}× ${order.items[0].name} at ${city}${order.happy_hour ? ' (happy-hour priced)' : ''} — $${order.total} total. Your pickup QR is ready.`;
+      reply = `Here's your round at ${city}: ${order.item_count}× ${order.items[0].name}${order.happy_hour ? ' (happy-hour priced)' : ''} — $${order.total} total. Tap below to review & confirm and I'll fire it to the bar.`;
     }
   } else if (/music|event|show|band|tonight|weekend|live|lineup/.test(text)) {
     const res = call('get_events', { location: locationId });
     const top = res.events.slice(0, 2).map((e) => `${e.title} (${e.day} ${e.time})`).join(', ');
-    reply = `This week at ${city}: 🎸 ${top}. Want me to RSVP you for one?`;
+    reply = `This week at ${city}: 🎸 ${top}. Want me to book table service for one?`;
   } else if (/reserv|table|book|dinner|dining/.test(text)) {
     const avail = call('check_reservation_availability', { location: locationId, party_size: 4 });
     if (avail.dining === false) {
@@ -156,9 +197,8 @@ function runMock({ user, history, locationId }) {
       reply = `I can get you a table at ${city}. Open times for 4: ${avail.available_times.slice(0, 3).join(', ')}. Want me to lock one in?`;
     }
   } else if (/vip|bottle|bachelor|bachelorette|booth|section/.test(text)) {
-    const vip = call('get_vip_packages', { location: locationId });
-    const tiers = vip.packages.map((p) => `${p.name} ($${p.minimum} min, up to ${p.capacity})`).join(', ');
-    reply = `For a bigger night at ${city} we've got ${tiers}. Celebrating something special?`;
+    const vip = call('get_vip_info', { location: locationId });
+    reply = `For a bigger night at ${city}, our ${vip.title} starts around $${vip.starting_at} for groups of 4+ — a reserved prime table, table-side bottle service, and skip-the-line entry. Celebrating something special?`;
   } else if (/offer|reward|birthday|free|perk|eclub|club/.test(text)) {
     const rw = call('get_rewards', {});
     const offers = rw.offers.map((o) => o.name).join(', ');

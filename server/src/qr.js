@@ -21,3 +21,14 @@ export function verifyQrToken(token) {
 export function shortCode(publicId) {
   return `WR-${String(publicId).padStart(4, '0')}`;
 }
+
+// Reservations & table-service bookings get a persistent (30-day) pass token —
+// not a 15-minute pickup token. `typ` is 'reservation' or 'booking'.
+export function signPassToken(typ, id) {
+  return jwt.sign({ pid: id, typ }, config.appSecret, { expiresIn: '30d' });
+}
+
+// Prefixed short code for a pass, e.g. passCode('R', 7) -> "WR-R0007".
+export function passCode(prefix, id) {
+  return `WR-${prefix}${String(id).padStart(4, '0')}`;
+}

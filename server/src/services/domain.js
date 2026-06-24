@@ -1,5 +1,7 @@
 import { db } from '../db.js';
 import { happyHourInfo } from './happyhour.js';
+import { signPassToken, passCode } from '../qr.js';
+import { VIP_CONTENT } from '../data/seed-data.js';
 
 const nowIso = () => new Date().toISOString();
 
@@ -43,7 +45,7 @@ function serializeMenuItem(r, hh) {
     slug: r.slug,
     category: r.category,
     name: r.name,
-    emoji: r.emoji,
+    icon: r.icon,
     descr: r.descr,
     price: r.price,
     hh_price: r.hh_price,
@@ -59,78 +61,138 @@ export function getHappyHour(locationId) {
   const discounted = db
     .prepare('SELECT * FROM menu_items WHERE location_id = ? AND hh_price IS NOT NULL ORDER BY hh_price')
     .all(locationId)
-    .map((r) => ({ slug: r.slug, name: r.name, emoji: r.emoji, price: r.price, hh_price: r.hh_price }));
+    .map((r) => ({ slug: r.slug, name: r.name, icon: r.icon, price: r.price, hh_price: r.hh_price }));
   return { location_id: locationId, city: loc.city, ...hh, discounted };
 }
 
 // ─────────────────────────── Events ───────────────────────────
 export function getEvents(locationId, userId) {
   const rows = db.prepare('SELECT * FROM events WHERE location_id = ? ORDER BY id').all(locationId);
-  const rsvped = new Set(
+  const bookings = new Map(
     db.prepare(`
-      SELECT e.id FROM rsvps r JOIN events e ON e.id = r.event_id
-      WHERE r.user_id = ? AND e.location_id = ?
-    `).all(userId, locationId).map((x) => x.id)
+      SELECT b.event_id, b.arrival_time, b.party_size, b.notes, b.status
+      FROM event_bookings b JOIN events e ON e.id = b.event_id
+      WHERE b.user_id = ? AND e.location_id = ?
+    `).all(userId, locationId).map((b) => [b.event_id, b])
   );
-  return rows.map((e) => ({
-    id: e.id,
-    slug: e.slug,
-    title: e.title,
-    day: e.day,
-    time: e.time,
-    descr: e.descr,
-    free: !!e.free,
-    rsvped: rsvped.has(e.id),
-  }));
+  return rows.map((e) => {
+    const b = bookings.get(e.id);
+    return {
+      id: e.id,
+      slug: e.slug,
+      title: e.title,
+      day: e.day,
+      time: e.time,
+      descr: e.descr,
+      free: !!e.free,
+      image: e.image || null,
+      booking: b
+        ? { arrival_time: b.arrival_time, party_size: b.party_size, notes: b.notes || '', status: b.status }
+        : null,
+    };
+  });
 }
 
-export function rsvpEvent(userId, eventId) {
+// Book (or update) table service for an event. Arrival time and guest count are
+// required; reservation details are optional. One booking per guest per event.
+export function bookTableService(userId, eventId, { arrivalTime, partySize, notes } = {}) {
   const ev = db.prepare('SELECT * FROM events WHERE id = ?').get(eventId);
   if (!ev) return { ok: false, error: 'Unknown event' };
-  const existing = db.prepare('SELECT id FROM rsvps WHERE user_id = ? AND event_id = ?').get(userId, eventId);
-  if (existing) {
-    db.prepare('DELETE FROM rsvps WHERE id = ?').run(existing.id);
-    return { ok: true, rsvped: false, event: ev.title };
-  }
-  db.prepare('INSERT INTO rsvps (user_id, event_id, created_at) VALUES (?, ?, ?)').run(userId, eventId, nowIso());
-  return { ok: true, rsvped: true, event: ev.title };
-}
 
-// ─────────────────────────── VIP ───────────────────────────
-export function getVipPackages(locationId) {
-  const loc = db.prepare('SELECT * FROM locations WHERE id = ?').get(locationId);
-  if (!loc) return null;
-  const rows = db.prepare('SELECT * FROM vip_packages WHERE location_id = ? ORDER BY minimum').all(locationId);
+  const arrival = (arrivalTime ?? ev.time ?? '').toString().trim();
+  const size = Number(partySize);
+  const detail = (notes ?? '').toString().trim() || null;
+  if (!arrival) return { ok: false, error: 'Planned arrival time is required' };
+  if (!Number.isFinite(size) || size < 1) return { ok: false, error: 'Total guests is required' };
+
+  db.prepare(`
+    INSERT INTO event_bookings (user_id, event_id, arrival_time, party_size, notes, status, created_at)
+    VALUES (@user_id, @event_id, @arrival_time, @party_size, @notes, 'requested', @created_at)
+    ON CONFLICT(user_id, event_id) DO UPDATE SET
+      arrival_time = excluded.arrival_time,
+      party_size   = excluded.party_size,
+      notes        = excluded.notes
+  `).run({ user_id: userId, event_id: eventId, arrival_time: arrival, party_size: size, notes: detail, created_at: nowIso() });
+
   return {
-    location_id: locationId,
-    city: loc.city,
-    // Nashville brands this as "VIP Table Service"
-    title: locationId === 'nashville' ? 'VIP Table Service' : 'VIP Bottle Service',
-    packages: rows.map((p) => ({
-      id: p.slug,
-      name: p.name,
-      minimum: p.minimum,
-      capacity: p.capacity,
-      perks: JSON.parse(p.perks_json),
-    })),
+    ok: true,
+    booked: true,
+    event: ev.title,
+    booking: { arrival_time: arrival, party_size: size, notes: detail || '', status: 'requested' },
   };
 }
 
-export function requestVip({ userId, locationId, packageId, date, partySize, occasion }) {
-  const pkg = db.prepare('SELECT * FROM vip_packages WHERE location_id = ? AND slug = ?').get(locationId, packageId);
-  if (!pkg) return { ok: false, error: 'Unknown VIP package for that location' };
+// A single event (any location) with its city — used to stage table-service bookings.
+export function getEventById(eventId) {
+  const e = db.prepare(`
+    SELECT e.*, l.city FROM events e JOIN locations l ON l.id = e.location_id WHERE e.id = ?
+  `).get(eventId);
+  if (!e) return null;
+  return { id: e.id, title: e.title, day: e.day, time: e.time, image: e.image || null, location_id: e.location_id, city: e.city };
+}
+
+export function cancelTableBooking(userId, eventId) {
+  const ev = db.prepare('SELECT * FROM events WHERE id = ?').get(eventId);
+  if (!ev) return { ok: false, error: 'Unknown event' };
+  db.prepare('DELETE FROM event_bookings WHERE user_id = ? AND event_id = ?').run(userId, eventId);
+  return { ok: true, booked: false, event: ev.title };
+}
+
+// ─────────────────────────── VIP ───────────────────────────
+// Single bottle-service offering (tables from a $600 minimum) — mirrors the live
+// venue page. Content is static (VIP_CONTENT); only the headline/intro vary by city.
+export function getVipInfo(locationId) {
+  const loc = db.prepare('SELECT * FROM locations WHERE id = ?').get(locationId);
+  if (!loc) return null;
+  // Nashville brands this as "VIP Table Service"
+  const label = locationId === 'nashville' ? 'VIP Table Service' : 'VIP Bottle Service';
+  return {
+    location_id: locationId,
+    city: loc.city,
+    title: label,
+    headline: `${loc.city} ${label}`.toUpperCase(),
+    intro: `Ready for a night of dancing, drinks, and VIP treatment? When you book Whiskey Row's ${label} in ${loc.city}, you get more than just a table — you get the whole experience. With top-shelf liquor, open dance floors, and live music on the weekends, it's the perfect place to celebrate birthdays, bachelor or bachelorette parties, or any special occasion.`,
+    starting_at: VIP_CONTENT.startingAt,
+    pricing_note: VIP_CONTENT.pricingNote,
+    includes: VIP_CONTENT.includes,
+    occasions: VIP_CONTENT.occasions,
+    booking: VIP_CONTENT.booking,
+    note: VIP_CONTENT.note,
+  };
+}
+
+export function requestVip({
+  userId, locationId, firstName, lastName, email, phone, dob,
+  arrivalTime, date, partySize, occasion,
+}) {
+  const loc = db.prepare('SELECT * FROM locations WHERE id = ?').get(locationId);
+  if (!loc) return { ok: false, error: 'Unknown location' };
   const info = db.prepare(`
-    INSERT INTO vip_requests (user_id, location_id, package_id, date, party_size, occasion, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `).run(userId, locationId, packageId, date || null, partySize || null, occasion || null, nowIso());
+    INSERT INTO vip_requests
+      (user_id, location_id, package_id, first_name, last_name, email, phone, dob, arrival_time, date, party_size, occasion, created_at)
+    VALUES (@user_id, @location_id, 'vip_table', @first_name, @last_name, @email, @phone, @dob, @arrival_time, @date, @party_size, @occasion, @created_at)
+  `).run({
+    user_id: userId,
+    location_id: locationId,
+    first_name: firstName || null,
+    last_name: lastName || null,
+    email: email || null,
+    phone: phone || null,
+    dob: dob || null,
+    arrival_time: arrivalTime || null,
+    date: date || null,
+    party_size: partySize || null,
+    occasion: occasion || null,
+    created_at: nowIso(),
+  });
   return {
     ok: true,
     request_id: info.lastInsertRowid,
-    package: pkg.name,
-    minimum: pkg.minimum,
-    occasion: occasion || null,
+    starting_at: VIP_CONTENT.startingAt,
+    arrival_time: arrivalTime || null,
     party_size: partySize || null,
-    message: 'Our VIP host will text you to confirm & take a deposit.',
+    occasion: occasion || null,
+    message: 'Our VIP host will be in touch to confirm your booking & take a deposit.',
   };
 }
 
@@ -195,12 +257,92 @@ export function listReservations(userId) {
     WHERE r.user_id = ? ORDER BY r.id DESC
   `).all(userId).map((r) => ({
     id: r.id,
+    kind: 'dining',
+    title: 'Dining Reservation',
     location_id: r.location_id,
     city: r.city,
     date: r.date,
     time: r.time,
     party_size: r.party_size,
+    notes: r.notes || '',
     status: r.status,
+    created_at: r.created_at,
+    qr_token: signPassToken('reservation', r.id),
+    code: passCode('R', r.id),
+  }));
+}
+
+// The guest's table-service bookings across all events, as QR-ready passes.
+export function listTableBookings(userId) {
+  return db.prepare(`
+    SELECT b.*, e.title, e.day, e.time AS show_time, e.image, e.location_id, l.city
+    FROM event_bookings b
+    JOIN events e ON e.id = b.event_id
+    JOIN locations l ON l.id = e.location_id
+    WHERE b.user_id = ? ORDER BY b.id DESC
+  `).all(userId).map((b) => ({
+    id: b.id,
+    kind: 'table',
+    event_id: b.event_id,
+    title: b.title,
+    day: b.day,
+    show_time: b.show_time,
+    arrival_time: b.arrival_time,
+    party_size: b.party_size,
+    notes: b.notes || '',
+    status: b.status,
+    image: b.image || null,
+    location_id: b.location_id,
+    city: b.city,
+    created_at: b.created_at,
+    qr_token: signPassToken('booking', b.id),
+    code: passCode('T', b.id),
+  }));
+}
+
+// VIP table requests as QR-ready passes (host confirms — shown as "pending").
+export function listVipRequests(userId) {
+  return db.prepare(`
+    SELECT v.*, l.city FROM vip_requests v JOIN locations l ON l.id = v.location_id
+    WHERE v.user_id = ? ORDER BY v.id DESC
+  `).all(userId).map((v) => ({
+    id: v.id,
+    kind: 'vip',
+    title: 'VIP Bottle Service',
+    location_id: v.location_id,
+    city: v.city,
+    date: v.date,
+    arrival_time: v.arrival_time,
+    party_size: v.party_size,
+    occasion: v.occasion || '',
+    notes: v.occasion || '',
+    status: 'pending',
+    created_at: v.created_at,
+    qr_token: signPassToken('vip', v.id),
+    code: passCode('V', v.id),
+  }));
+}
+
+// Private-event inquiries as QR-ready passes (events team follows up — "pending").
+export function listPrivateInquiries(userId) {
+  return db.prepare(`
+    SELECT p.*, l.city FROM private_event_inquiries p JOIN locations l ON l.id = p.location_id
+    WHERE p.user_id = ? ORDER BY p.id DESC
+  `).all(userId).map((p) => ({
+    id: p.id,
+    kind: 'private',
+    title: `${p.event_type} · Private Event`,
+    event_type: p.event_type,
+    location_id: p.location_id,
+    city: p.city,
+    date: p.date,
+    party_size: p.headcount,
+    budget: p.budget || '',
+    contact: p.contact || '',
+    status: 'pending',
+    created_at: p.created_at,
+    qr_token: signPassToken('private', p.id),
+    code: passCode('P', p.id),
   }));
 }
 

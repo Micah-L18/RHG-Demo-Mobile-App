@@ -27,6 +27,7 @@ export function serializeOrder(order) {
     status: order.status,
     total: order.total,
     happy_hour: !!order.happy_hour,
+    payment_method: order.payment_method || null,
     item_count: items.reduce((s, i) => s + i.qty, 0),
     items,
     qr_token: order.qr_token,
@@ -50,12 +51,10 @@ function uniquePublicId() {
   return String(Date.now()).slice(-4);
 }
 
-// items: [{ slug, qty }]. Prices resolve from the menu, happy-hour aware.
-export function placeOrder({ userId, locationId, items }) {
-  const loc = getLocation(locationId);
-  if (!loc) throw new Error(`Unknown location: ${locationId}`);
+// Resolve free-form line items to priced menu rows (happy-hour aware) without
+// touching the database. Shared by quoteOrder (preview) and placeOrder (commit).
+function priceItems({ loc, locationId, items }) {
   if (!Array.isArray(items) || items.length === 0) throw new Error('No items in order');
-
   const hh = happyHourInfo(loc);
   const resolved = [];
   let total = 0;
@@ -75,14 +74,46 @@ export function placeOrder({ userId, locationId, items }) {
     resolved.push({ slug: menuItem.slug, name: menuItem.name, unit, qty });
   }
 
+  return { resolved, total: Number(total.toFixed(2)), usedHappyHour };
+}
+
+// Price an order WITHOUT placing it — used to stage a confirmation the guest
+// approves before anything hits their tab. Mirrors placeOrder's pricing exactly.
+// items: [{ slug, qty }]
+export function quoteOrder({ locationId, items }) {
+  const loc = getLocation(locationId);
+  if (!loc) throw new Error(`Unknown location: ${locationId}`);
+  const { resolved, total, usedHappyHour } = priceItems({ loc, locationId, items });
+  return {
+    pending: true,
+    location_id: locationId,
+    location_city: loc.city,
+    items: resolved,
+    item_count: resolved.reduce((s, i) => s + i.qty, 0),
+    total,
+    happy_hour: usedHappyHour,
+  };
+}
+
+// items: [{ slug, qty }]. Prices resolve from the menu, happy-hour aware.
+// paymentMethod is how the guest paid (e.g. 'apple_pay', 'card').
+const PAYMENT_METHODS = ['apple_pay', 'card'];
+
+export function placeOrder({ userId, locationId, items, paymentMethod }) {
+  const loc = getLocation(locationId);
+  if (!loc) throw new Error(`Unknown location: ${locationId}`);
+
+  const { resolved, total, usedHappyHour } = priceItems({ loc, locationId, items });
+  const payment = PAYMENT_METHODS.includes(paymentMethod) ? paymentMethod : 'apple_pay';
+
   const publicId = uniquePublicId();
   const created = nowIso();
 
   const tx = db.transaction(() => {
     const info = db.prepare(`
-      INSERT INTO orders (public_id, user_id, location_id, status, total, happy_hour, qr_token, created_at)
-      VALUES (?, ?, ?, 'placed', ?, ?, '', ?)
-    `).run(publicId, userId, locationId, Number(total.toFixed(2)), usedHappyHour ? 1 : 0, created);
+      INSERT INTO orders (public_id, user_id, location_id, status, total, happy_hour, payment_method, qr_token, created_at)
+      VALUES (?, ?, ?, 'placed', ?, ?, ?, '', ?)
+    `).run(publicId, userId, locationId, Number(total.toFixed(2)), usedHappyHour ? 1 : 0, payment, created);
     const orderId = info.lastInsertRowid;
 
     const token = signQrToken(orderId);
